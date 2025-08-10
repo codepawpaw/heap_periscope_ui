@@ -1,0 +1,11 @@
+body { font-family: 'Inter', sans-serif; }
+        .chart-container { position: relative; height: 300px; width: 100%; }
+        .log-entry { animation: fadeIn 0.5s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+        .accordion-header { cursor: pointer; }
+        .accordion-chevron { transition: transform 0.3s ease; }
+        .accordion-header.open .accordion-chevron { transform: rotate(180deg); }
+        .tab { @apply px-4 py-2 font-medium text-sm rounded-md cursor-pointer transition-colors text-gray-400 hover:bg-gray-700; }
+        .tab.active { @apply bg-blue-600 text-white; }
+        #object-table-body tr { cursor: pointer; }
+        .modal { backdrop-filter: blur(5px); }

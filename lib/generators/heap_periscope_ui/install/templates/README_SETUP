@@ -1,0 +1,17 @@
+HeapPeriscopeUi has been installed. Please follow these steps:
+
+1. Run database migrations:
+   bundle exec rails db:migrate
+
+2. The engine has been mounted at `/heap_periscope` in your `config/routes.rb`.
+   You can change this path if needed.
+
+3. Configure your `heap_periscope_agent` gem to send data to the
+   ingestion endpoint provided by this UI engine.
+   The default ingestion endpoint will be at: `/heap_periscope/api/v1/ingest`
+   (Adjust the path if you changed the mount point in your routes).
+
+   Refer to the `heap_periscope_agent` documentation for how to configure
+   its data reporting endpoint.
+
+See the HeapPeriscopeUi gem's main README for more details on usage and customization.

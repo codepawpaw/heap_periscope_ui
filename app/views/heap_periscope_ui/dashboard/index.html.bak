@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rails Runtime Visualizer (Datadog Theme)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* START: THEME-AWARE CSS VARIABLES */
+        :root, [data-theme="dark"] {
+            --bg: #1a1a1f;
+            --widget-bg: #2a2a33;
+            --border: #3c3c44;
+            --text-primary: #e0e0e0;
+            --text-secondary: #a0a0b0;
+            --text-link: #6ea8ff;
+            --input-bg: #1a1a1f;
+            --toggle-bg: #1a1a1f;
+            --toggle-active-bg: #35353d;
+        }
+
+        [data-theme="light"] {
+            --bg: #f3f4f6;
+            --widget-bg: #ffffff;
+            --border: #e5e7eb;
+            --text-primary: #111827;
+            --text-secondary: #6b7280;
+            --text-link: #2563eb;
+            --input-bg: #f3f4f6;
+            --toggle-bg: #e5e7eb;
+            --toggle-active-bg: #d1d5db;
+        }
+        /* END: THEME-AWARE CSS VARIABLES */
+
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background-color: var(--bg);
+            color: var(--text-primary);
+            transition: background-color 0.2s ease-in-out, color 0.2s ease-in-out;
+        }
+
+        .widget {
+            background-color: var(--widget-bg);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 1.25rem;
+            transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+        }
+        
+        .widget-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--border);
+            transition: border-color 0.2s ease-in-out;
+        }
+        
+        .widget-title {
+            font-size: 1rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+        }
+
+        .chart-container { position: relative; height: 300px; width: 100%; }
+        
+        .accordion-header { cursor: pointer; }
+        .accordion-chevron { transition: transform 0.2s ease-in-out; color: var(--text-secondary); }
+        .accordion-header.open .accordion-chevron { transform: rotate(180deg); }
+        
+        .modal { backdrop-filter: blur(3px); }
+        .modal-content {
+            background-color: var(--widget-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        /* Styles for Search and Hover Buttons */
+        .search-input {
+            width: 100%;
+            background-color: var(--input-bg);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            border-radius: 5px;
+            padding: 0.375rem 0.75rem;
+            font-size: 0.875rem;
+            margin-bottom: 0.75rem;
+            transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+        }
+        .search-input:focus {
+            outline: none;
+            border-color: #4f80e1; /* Use a consistent focus color */
+            box-shadow: 0 0 0 2px rgba(79, 128, 225, 0.5);
+        }
+        .history-btn {
+            visibility: hidden;
+            opacity: 0;
+            transition: opacity 0.15s ease-in-out, visibility 0.15s ease-in-out;
+            background-color: #35353d;
+            color: #e0e0e0;
+            border: 1px solid #4a4a52;
+            padding: 2px 8px;
+            font-size: 11px;
+            font-weight: 500;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        [data-theme="light"] .history-btn {
+             background-color: #e5e7eb;
+             border-color: #d1d5db;
+             color: #111827;
+        }
+        tr:hover .history-btn {
+            visibility: visible;
+            opacity: 1;
+        }
+        .history-btn:hover {
+            background-color: #4f80e1;
+            border-color: #4f80e1;
+            color: white;
+        }
+
+        /* Styles for Custom Select */
+        .select-wrapper { position: relative; display: inline-block; }
+        .custom-select {
+            appearance: none;
+            -webkit-appearance: none;
+            background-color: var(--border);
+            color: var(--text-primary);
+            border-radius: 5px;
+            padding: 0.25rem 2rem 0.25rem 0.75rem;
+            font-size: 0.875rem;
+            border: none;
+            cursor: pointer;
+            transition: background-color 0.2s ease-in-out;
+        }
+        .select-wrapper::after {
+            content: '▾';
+            position: absolute;
+            right: 0.75rem;
+            top: 50%;
+            transform: translateY(-50%);
+            pointer-events: none;
+            color: var(--text-secondary);
+        }
+
+        /* Styles for Modal Chart Toggle */
+        .chart-toggle-group {
+            display: inline-flex;
+            background-color: var(--toggle-bg);
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            padding: 2px;
+            transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+        }
+        .toggle-btn {
+            background-color: transparent;
+            color: var(--text-secondary);
+            border: none;
+            padding: 4px 12px;
+            font-size: 12px;
+            font-weight: 500;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.2s ease-in-out;
+        }
+        .toggle-btn.active {
+            background-color: var(--toggle-active-bg);
+            color: var(--text-primary);
+        }
+
+        .log-entry { animation: fadeIn 0.5s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body data-theme="dark">
+
+    <div class="container mx-auto p-4 md:p-6">
+        <header class="mb-6 flex justify-between items-center">
+            <h1 class="text-xl font-bold">Service: <span class="font-normal text-[var(--text-secondary)]">Rails Runtime</span></h1>
+            <div class="flex items-center gap-4">
+                <div id="status-indicator" class="flex items-center space-x-2 text-sm">
+                    <div id="status-dot" class="w-2.5 h-2.5 rounded-full bg-yellow-500"></div>
+                    <span id="status-text" class="text-[var(--text-secondary)] font-medium">Connecting...</span>
+                </div>
+                <button id="download-pdf-btn" title="Download as PDF" class="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--widget-bg)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
+                    <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" />
+                    </svg>
+                </button>
+                <button id="theme-toggle" title="Toggle Theme" class="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--widget-bg)] border border-[var(--border)] text-[var(--text-secondary)]">
+                    <svg id="theme-icon-auto" class="w-5 h-5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" /></svg>
+                    <svg id="theme-icon-sun" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
+                    <svg id="theme-icon-moon" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+                </button>
+            </div>
+        </header>
+
+        <main class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-1 space-y-6">
+                <div class="widget">
+                    <div class="widget-header"><h2 class="widget-title">Key Metrics</h2></div>
+                    <div class="space-y-5">
+                        <div class="flex justify-between items-baseline"><span class="text-sm text-[var(--text-secondary)]">Heap Live Slots</span><span id="metric-heap-live" class="text-xl font-semibold text-[#4f80e1]">0</span></div>
+                        <div class="flex justify-between items-baseline"><span class="text-sm text-[var(--text-secondary)]">Total Allocated Objects</span><span id="metric-total-allocated" class="text-xl font-semibold text-[#2d9d78]">0</span></div>
+                        <div class="flex justify-between items-baseline"><span class="text-sm text-[var(--text-secondary)]">Major GCs</span><span id="metric-major-gc" class="text-xl font-semibold text-[#a37ac5]">0</span></div>
+                        <div class="flex justify-between items-baseline"><span class="text-sm text-[var(--text-secondary)]">Minor GCs</span><span id="metric-minor-gc" class="text-xl font-semibold text-[#f0ba49]">0</span></div>
+                        <div class="flex justify-between items-baseline"><span class="text-sm text-[var(--text-secondary)]">Last GC Pause (ms)</span><span id="metric-last-gc-pause" class="text-xl font-semibold text-[#e05d5d]">0.00</span></div>
+                    </div>
+                </div>
+                <div class="widget">
+                    <div class="widget-header"><h2 class="widget-title">Real-time Event Log</h2></div>
+                    <div id="event-log" class="space-y-2 h-96 overflow-y-auto pr-2"><p class="text-center py-8 text-[var(--text-secondary)]">Waiting for events...</p></div>
+                </div>
+            </div>
+
+            <div class="lg:col-span-2 space-y-6">
+                <div class="widget"><div class="widget-header"><h2 class="widget-title">GC Heap Usage Over Time</h2></div><div class="chart-container"><canvas id="heapChart"></canvas></div></div>
+                <div class="widget"><div class="widget-header"><h2 class="widget-title">GC Pause Durations (ms)</h2></div><div class="chart-container"><canvas id="gcPauseChart"></canvas></div></div>
+                
+                <div class="widget" id="objects-table-widget"> 
+                    <div class="widget-header"><h2 class="widget-title">Living Objects Snapshot</h2></div>
+                    <div class="space-y-8">
+                        <div>
+                            <h3 class="text-sm font-semibold text-sky-400 mb-2">Platform Classes</h3>
+                            <input type="text" id="native-class-search" class="search-input" placeholder="Filter platform classes...">
+                            <div class="overflow-x-auto max-h-60"><table class="w-full text-left text-xs"><thead class="sticky top-0 bg-[var(--widget-bg)]"><tr><th class="py-2 px-3 text-[var(--text-secondary)] font-medium">Class Name</th><th class="py-2 px-3 text-[var(--text-secondary)] font-medium text-right">Count</th></tr></thead><tbody id="native-object-table-body" class="divide-y divide-[var(--border)]"></tbody></table></div>
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-semibold text-amber-400 mb-2">Application Classes</h3>
+                             <input type="text" id="tailored-class-search" class="search-input" placeholder="Filter application classes...">
+                            <div class="overflow-x-auto max-h-60"><table class="w-full text-left text-xs"><thead class="sticky top-0 bg-[var(--widget-bg)]"><tr><th class="py-2 px-3 text-[var(--text-secondary)] font-medium">Class Name</th><th class="py-2 px-3 text-[var(--text-secondary)] font-medium text-right">Count</th></tr></thead><tbody id="tailored-object-table-body" class="divide-y divide-[var(--border)]"></tbody></table></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="widget" id="platform-objects-chart-widget">
+                     <div class="widget-header">
+                        <h2 id="platform-history-widget-title" class="widget-title">Living Platform Objects History (Top 15)</h2>
+                        <div class="select-wrapper">
+                            <select id="platform-history-count-select" class="custom-select">
+                                <option value="5">Top 5</option>
+                                <option value="10">Top 10</option>
+                                <option value="15" selected>Top 15</option>
+                                <option value="20">Top 20</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="chart-container"><canvas id="platformObjectHistoryChart"></canvas></div>
+                    <p id="platform-object-chart-placeholder" class="text-center py-8 text-[var(--text-secondary)]">Waiting for snapshot to initialize platform history chart...</p>
+                </div>
+                
+                <div class="widget" id="app-objects-chart-widget">
+                     <div class="widget-header">
+                        <h2 id="app-history-widget-title" class="widget-title">Living Application Objects History (Top 15)</h2>
+                        <div class="select-wrapper">
+                            <select id="app-history-count-select" class="custom-select">
+                                <option value="5">Top 5</option>
+                                <option value="10">Top 10</option>
+                                <option value="15" selected>Top 15</option>
+                                <option value="20">Top 20</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="chart-container"><canvas id="appObjectHistoryChart"></canvas></div>
+                    <p id="app-object-chart-placeholder" class="text-center py-8 text-[var(--text-secondary)]">Waiting for snapshot to initialize application history chart...</p>
+                </div>
+
+                <div class="widget p-0" id="gc-stats-widget">
+                    <div class="accordion-header flex justify-between items-center p-5"><h2 class="widget-title">Full GC Statistics (gc_stat)</h2><svg class="accordion-chevron w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg></div>
+                    <div id="gc-stats-widget-content" class="accordion-content hidden px-5 pb-5">
+                        <input type="text" id="gc-stats-search" class="search-input" placeholder="Filter metrics...">
+                        <div class="overflow-x-auto max-h-96"><table class="w-full text-left text-xs"><thead class="border-b border-[var(--border)]"><tr><th class="py-2 px-3 text-[var(--text-secondary)] font-medium">Metric</th><th class="py-2 px-3 text-[var(--text-secondary)] font-medium text-right">Value</th></tr></thead><tbody id="gc-stats-table-body" class="divide-y divide-[var(--border)]"></tbody></table></div>
+                    </div>
+                </div>
+                <div class="widget p-0" id="object-summary-widget">
+                    <div class="accordion-header flex justify-between items-center p-5"><h2 class="widget-title">ObjectSpace Summary</h2><svg class="accordion-chevron w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg></div>
+                    <div id="object-summary-widget-content" class="accordion-content hidden px-5 pb-5">
+                        <input type="text" id="object-summary-search" class="search-input" placeholder="Filter object types...">
+                        <div class="overflow-x-auto max-h-96"><table class="w-full text-left text-xs"><thead class="border-b border-[var(--border)]"><tr><th class="py-2 px-3 text-[var(--text-secondary)] font-medium">Object Type</th><th class="py-2 px-3 text-[var(--text-secondary)] font-medium text-right">Count</th></tr></thead><tbody id="object-summary-table-body" class="divide-y divide-[var(--border)]"></tbody></table></div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <div id="class-history-modal" class="modal fixed inset-0 bg-black/70 hidden flex items-center justify-center p-4">
+        <div class="modal-content w-full max-w-4xl">
+             <div class="flex justify-between items-center p-4 border-b border-[var(--border)]">
+                <h2 id="modal-title" class="text-lg font-semibold flex-1 truncate">History</h2>
+                <div id="modal-chart-type-toggle" class="chart-toggle-group mx-4">
+                    <button class="toggle-btn active" data-chart-type="line">Line</button>
+                    <button class="toggle-btn" data-chart-type="bar">Bar</button>
+                </div>
+                <button id="modal-close-btn" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-3xl leading-none">&times;</button>
+            </div>
+            <div class="p-5">
+                <div class="chart-container h-96">
+                    <canvas id="modalChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- Config ---
+        const VIBRANT_COLORS = { blue: '#4f80e1', green: '#2d9d78', purple: '#a37ac5', yellow: '#f0ba49', red: '#e05d5d', orange: '#f58e46', cyan: '#38bdf8', pink: '#f472b6' };
+        const CHART_COLOR_PALETTE = Object.values(VIBRANT_COLORS);
+        const darkThemeChartColors = { ticks: '#a0a0b0', grid: '#3c3c44', legend: '#e0e0e0', tooltipBody: '#e0e0e0', tooltipTitle: '#a0a0b0', tooltipBg: 'rgba(0,0,0,0.8)', tooltipBorder: '#3c3c44' };
+        const lightThemeChartColors = { ticks: '#6b7280', grid: '#e5e7eb', legend: '#111827', tooltipBody: '#111827', tooltipTitle: '#6b7280', tooltipBg: 'rgba(255,255,255,0.9)', tooltipBorder: '#e5e7eb' };
+        const MAX_DATA_POINTS = 45;
+        const MAX_LOG_ENTRIES = 100;
+        
+        // --- DOM Elements ---
+        const dom = {
+            body: document.body,
+            container: document.querySelector('.container.mx-auto'),
+            themeToggle: document.getElementById('theme-toggle'),
+            downloadPdfBtn: document.getElementById('download-pdf-btn'),
+            themeIcons: {
+                auto: document.getElementById('theme-icon-auto'),
+                sun: document.getElementById('theme-icon-sun'),
+                moon: document.getElementById('theme-icon-moon'),
+            },
+            statusText: document.getElementById('status-text'),
+            statusDot: document.getElementById('status-dot'),
+            eventLog: document.getElementById('event-log'),
+            modal: document.getElementById('class-history-modal'),
+            modalTitle: document.getElementById('modal-title'),
+            modalCloseBtn: document.getElementById('modal-close-btn'),
+            modalChartTypeToggle: document.getElementById('modal-chart-type-toggle'),
+            platformHistorySelect: document.getElementById('platform-history-count-select'),
+            platformHistoryWidgetTitle: document.getElementById('platform-history-widget-title'),
+            appHistorySelect: document.getElementById('app-history-count-select'),
+            appHistoryWidgetTitle: document.getElementById('app-history-widget-title'),
+            nativeSearch: document.getElementById('native-class-search'),
+            tailoredSearch: document.getElementById('tailored-class-search'),
+            gcStatsSearch: document.getElementById('gc-stats-search'),
+            objectSummarySearch: document.getElementById('object-summary-search'),
+            gcStatsContent: document.getElementById('gc-stats-widget-content'),
+            objectSummaryContent: document.getElementById('object-summary-widget-content'),
+            objectsTableWidget: document.getElementById('objects-table-widget'),
+        };
+
+        // --- State ---
+        let state = {
+            socket: null,
+            themeMode: 'auto', // auto, light, dark
+            modalChartType: 'line',
+            currentModalData: {},
+            trackedPlatformClasses: null,
+            trackedAppClasses: null,
+            platformHistoryClassCount: 15,
+            appHistoryClassCount: 15,
+            objectHistoryData: {},
+            gcStatsHistory: {},
+            objectSpaceHistory: {},
+            latestLivingObjectsData: null,
+            latestGcStatsData: null,
+            latestObjectSummaryData: null,
+            nativeSearchTerm: '',
+            tailoredSearchTerm: '',
+            gcStatsSearchTerm: '',
+            objectSummarySearchTerm: '',
+        };
+        const allChartInstances = {};
+
+        // --- Theme Management ---
+        function applyAndDisplayCurrentTheme() {
+            let themeToApply;
+            let autoTheme = '';
+
+            if (state.themeMode === 'auto') {
+                const currentHour = new Date().getHours();
+                themeToApply = (currentHour >= 19 || currentHour < 6) ? 'dark' : 'light';
+                autoTheme = ` (${themeToApply.charAt(0).toUpperCase() + themeToApply.slice(1)})`;
+            } else {
+                themeToApply = state.themeMode;
+            }
+            
+            setThemeOnPage(themeToApply);
+            updateToggleButtonState(autoTheme);
+        }
+
+        function setThemeOnPage(theme) {
+            dom.body.setAttribute('data-theme', theme);
+            updateAllChartsTheme(theme);
+        }
+
+        function updateToggleButtonState(autoTheme = '') {
+            dom.themeToggle.title = `Theme: ${state.themeMode.charAt(0).toUpperCase() + state.themeMode.slice(1)}${autoTheme}`;
+            Object.values(dom.themeIcons).forEach(icon => icon.classList.add('hidden'));
+            dom.themeIcons[state.themeMode === 'auto' ? 'auto' : (state.themeMode === 'light' ? 'sun' : 'moon')].classList.remove('hidden');
+        }
+
+        function updateAllChartsTheme(theme) {
+            const themeColors = theme === 'dark' ? darkThemeChartColors : lightThemeChartColors;
+            for (const chartKey in allChartInstances) {
+                const chart = allChartInstances[chartKey];
+                if (chart) {
+                    chart.options.scales.x.ticks.color = themeColors.ticks;
+                    chart.options.scales.x.grid.color = themeColors.grid;
+                    chart.options.scales.y.ticks.color = themeColors.ticks;
+                    chart.options.scales.y.grid.color = themeColors.grid;
+                    if(chart.options.plugins.legend) chart.options.plugins.legend.labels.color = themeColors.legend;
+                    if(chart.options.plugins.tooltip) {
+                        Object.assign(chart.options.plugins.tooltip, {
+                            backgroundColor: themeColors.tooltipBg,
+                            titleColor: themeColors.tooltipTitle,
+                            bodyColor: themeColors.tooltipBody,
+                            borderColor: themeColors.tooltipBorder,
+                        });
+                    }
+                    chart.update('none');
+                }
+            }
+        }
+        
+        // --- Chart Initialization & Core Logic... (Full functions below) ---
+
+        // --- All Functions ---
+        const logic = {
+            createChart(id, config) {
+                const chart = new Chart(document.getElementById(id).getContext('2d'), config);
+                allChartInstances[id] = chart;
+                return chart;
+            },
+            getCommonChartOptions() {
+                const themeColors = dom.body.getAttribute('data-theme') === 'dark' ? darkThemeChartColors : lightThemeChartColors;
+                 return {
+                    responsive: true, maintainAspectRatio: false,
+                    scales: {
+                        x: { ticks: { color: themeColors.ticks, maxRotation: 0, autoSkipPadding: 20 }, grid: { color: themeColors.grid, borderDash: [4, 4], drawOnChartArea: false } },
+                        y: { beginAtZero: true, ticks: { color: themeColors.ticks }, grid: { color: themeColors.grid, borderDash: [4, 4] } }
+                    },
+                    plugins: {
+                        legend: { position: 'top', align: 'end', labels: { color: themeColors.legend, boxWidth: 12, padding: 20, usePointStyle: true, pointStyle: 'rectRounded' } },
+                        tooltip: { backgroundColor: themeColors.tooltipBg, titleColor: themeColors.tooltipTitle, bodyColor: themeColors.tooltipBody, padding: 10, cornerRadius: 4, borderColor: themeColors.tooltipBorder, borderWidth: 1 }
+                    },
+                    animation: { duration: 200 }
+                };
+            },
+            initializePrimaryCharts() {
+                const heapChartCtx = document.getElementById('heapChart').getContext('2d');
+                const gradientLive = heapChartCtx.createLinearGradient(0, 0, 0, 300);
+                gradientLive.addColorStop(0, 'rgba(79, 128, 225, 0.4)');
+                gradientLive.addColorStop(1, 'rgba(79, 128, 225, 0)');
+                const gradientFree = heapChartCtx.createLinearGradient(0, 0, 0, 300);
+                gradientFree.addColorStop(0, 'rgba(245, 142, 70, 0.4)');
+                gradientFree.addColorStop(1, 'rgba(245, 142, 70, 0)');
+                this.createChart('heapChart', { type: 'line', data: { labels: [], datasets: [ { label: 'Heap Live Slots', data: [], borderColor: VIBRANT_COLORS.blue, backgroundColor: gradientLive, fill: true, tension: 0.4, pointRadius: 0 }, { label: 'Heap Free Slots', data: [], borderColor: VIBRANT_COLORS.orange, backgroundColor: gradientFree, fill: true, tension: 0.4, pointRadius: 0 } ] }, options: this.getCommonChartOptions() });
+                this.createChart('gcPauseChart', { type: 'bar', data: { labels: [], datasets: [{ label: 'GC Pause (ms)', data: [], backgroundColor: 'rgba(224, 93, 93, 0.6)', borderColor: VIBRANT_COLORS.red, borderWidth: 1, barThickness: 12 }] }, options: this.getCommonChartOptions() });
+            },
+            setupEventListeners() {
+                dom.themeToggle.addEventListener('click', () => {
+                    if (state.themeMode === 'auto') state.themeMode = 'light';
+                    else if (state.themeMode === 'light') state.themeMode = 'dark';
+                    else state.themeMode = 'auto';
+
+                    if (state.themeMode === 'auto') localStorage.removeItem('userThemePreference');
+                    else localStorage.setItem('userThemePreference', state.themeMode);
+                    
+                    applyAndDisplayCurrentTheme();
+                });
+                
+                dom.downloadPdfBtn.addEventListener('click', this.generatePdf);
+
+                document.querySelectorAll('.accordion-header').forEach(header => { header.addEventListener('click', () => { header.classList.toggle('open'); header.nextElementSibling.classList.toggle('hidden'); }); });
+                dom.modalCloseBtn.addEventListener('click', () => dom.modal.classList.add('hidden'));
+                dom.modal.addEventListener('click', (e) => { if (e.target === dom.modal) dom.modal.classList.add('hidden'); });
+
+                dom.modalChartTypeToggle.addEventListener('click', (e) => {
+                    const button = e.target.closest('button');
+                    if (!button || button.classList.contains('active')) return;
+                    state.modalChartType = button.dataset.chartType;
+                    dom.modalChartTypeToggle.querySelector('.active').classList.remove('active');
+                    button.classList.add('active');
+                    this.renderModalChart();
+                });
+                
+                dom.objectsTableWidget.addEventListener('click', (e) => {
+                    const btn = e.target.closest('.history-btn');
+                    if (btn) this.showHistory(btn.closest('tr').dataset.className, btn.closest('tr').dataset.className, state.objectHistoryData);
+                });
+                dom.gcStatsContent.addEventListener('click', (e) => {
+                    const btn = e.target.closest('.history-btn');
+                    if (btn) this.showHistory(btn.closest('tr').dataset.metricKey, this.formatKey(btn.closest('tr').dataset.metricKey), state.gcStatsHistory);
+                });
+                dom.objectSummaryContent.addEventListener('click', (e) => {
+                    const btn = e.target.closest('.history-btn');
+                    if (btn) this.showHistory(btn.closest('tr').dataset.metricKey, btn.closest('tr').dataset.metricKey, state.objectSpaceHistory);
+                });
+
+                dom.nativeSearch.addEventListener('input', (e) => { state.nativeSearchTerm = e.target.value; this.updateObjectClassTable(state.latestLivingObjectsData); });
+                dom.tailoredSearch.addEventListener('input', (e) => { state.tailoredSearchTerm = e.target.value; this.updateObjectClassTable(state.latestLivingObjectsData); });
+                dom.gcStatsSearch.addEventListener('input', (e) => { state.gcStatsSearchTerm = e.target.value; this.populateKeyValueTable('gc-stats-table-body', state.latestGcStatsData, state.gcStatsSearchTerm, this.formatKey); });
+                dom.objectSummarySearch.addEventListener('input', (e) => { state.objectSummarySearchTerm = e.target.value; this.populateKeyValueTable('object-summary-table-body', state.latestObjectSummaryData, state.objectSummarySearchTerm); });
+
+                dom.platformHistorySelect.addEventListener('change', (e) => {
+                    state.platformHistoryClassCount = parseInt(e.target.value, 10);
+                    dom.platformHistoryWidgetTitle.textContent = `Living Platform Objects History (Top ${state.platformHistoryClassCount})`;
+                    if (state.latestLivingObjectsData) this.rebuildObjectHistoryChart(state.latestLivingObjectsData, true);
+                });
+                dom.appHistorySelect.addEventListener('change', (e) => {
+                    state.appHistoryClassCount = parseInt(e.target.value, 10);
+                    dom.appHistoryWidgetTitle.textContent = `Living Application Objects History (Top ${state.appHistoryClassCount})`;
+                    if (state.latestLivingObjectsData) this.rebuildObjectHistoryChart(state.latestLivingObjectsData, false);
+                });
+            },
+            async generatePdf() {
+                const { jsPDF } = jspdf;
+                const canvasRenderer = html2canvas;
+
+                const downloadBtn = dom.downloadPdfBtn;
+                const originalIcon = downloadBtn.innerHTML;
+                downloadBtn.innerHTML = `<svg class="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>`;
+                downloadBtn.disabled = true;
+
+                try {
+                    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+                    const pageHeight = pdf.internal.pageSize.height;
+                    const pageWidth = pdf.internal.pageSize.width;
+                    const margin = 15;
+                    let y = 0;
+                    
+                    const addPageNumbers = () => {
+                        const pageCount = pdf.internal.getNumberOfPages();
+                        pdf.setFont("helvetica", "normal").setFontSize(10);
+                        for (let i = 1; i <= pageCount; i++) {
+                            pdf.setPage(i);
+                            pdf.text(`Page ${i} of ${pageCount}`, pageWidth - margin, pageHeight - 10, { align: 'right' });
+                        }
+                    };
+                    
+                    // --- 1. Title & Header ---
+                    pdf.setFont("helvetica", "bold").setFontSize(22);
+                    pdf.text("Rails Runtime Analysis Report", pageWidth / 2, margin + 5, { align: 'center' });
+                    
+                    pdf.setFont("helvetica", "normal").setFontSize(12);
+                    const reportDate = new Date();
+                    pdf.text(`Generated: ${reportDate.toLocaleDateString()} ${reportDate.toLocaleTimeString()}`, pageWidth / 2, margin + 15, { align: 'center' });
+                    
+                    // --- 2. Key Metrics ---
+                    const metrics = {
+                        "Heap Live Slots": document.getElementById('metric-heap-live').textContent,
+                        "Total Allocated Objects": document.getElementById('metric-total-allocated').textContent,
+                        "Major GCs": document.getElementById('metric-major-gc').textContent,
+                        "Minor GCs": document.getElementById('metric-minor-gc').textContent,
+                        "Last GC Pause (ms)": document.getElementById('metric-last-gc-pause').textContent
+                    };
+                    const metricsBody = Object.entries(metrics).map(([key, value]) => [key, value]);
+                    
+                    pdf.autoTable({
+                        startY: margin + 25,
+                        head: [['Metric', 'Value']],
+                        body: metricsBody,
+                        headStyles: { fillColor: [41, 128, 185], textColor: 255 },
+                        theme: 'striped'
+                    });
+                    y = pdf.previousAutoTable.finalY + 10;
+                    
+                    // --- 3. Charts ---
+                    const chartIds = ['heapChart', 'gcPauseChart', 'platformObjectHistoryChart', 'appObjectHistoryChart'];
+                    for (const id of chartIds) {
+                        const chartEl = document.getElementById(id);
+                        const widgetEl = chartEl ? chartEl.closest('.widget') : null;
+                        if (widgetEl && widgetEl.style.display !== 'none' && canvas.style.display !== 'none') {
+                             const chartTitle = widgetEl.querySelector('.widget-title').textContent;
+                             
+                             const canvas = await canvasRenderer(widgetEl.querySelector('.chart-container'), {
+                                 scale: 2,
+                                 backgroundColor: dom.body.getAttribute('data-theme') === 'dark' ? '#2a2a33' : '#ffffff'
+                             });
+
+                             const imgData = canvas.toDataURL('image/png', 0.95);
+                             const imgWidth = pageWidth - (margin * 2);
+                             const imgHeight = (canvas.height * imgWidth) / canvas.width;
+                             
+                             if (y + imgHeight + 15 > pageHeight) {
+                                 pdf.addPage();
+                                 y = margin;
+                             }
+
+                             pdf.setFont("helvetica", "bold").setFontSize(14);
+                             pdf.text(chartTitle, margin, y);
+                             y += 6;
+
+                             pdf.addImage(imgData, 'PNG', margin, y, imgWidth, imgHeight);
+                             y += imgHeight + 10;
+                        }
+                    }
+
+                    // --- 4. Data Tables ---
+                    const headStyles = { fillColor: [41, 128, 185], textColor: 255 };
+                    
+                    if (state.latestLivingObjectsData) {
+                        const appObjects = Object.entries(state.latestLivingObjectsData)
+                            .filter(([, details]) => !details.is_platform_class)
+                            .map(([name, details]) => [name, details.count.toLocaleString()]);
+                        
+                        if (appObjects.length > 0) {
+                            pdf.autoTable({ startY: y, head: [['Application Class', 'Count']], body: appObjects, headStyles: headStyles, margin: { left: margin, right: margin }, theme: 'grid' });
+                            y = pdf.previousAutoTable.finalY + 10;
+                        }
+                        
+                        const platformObjects = Object.entries(state.latestLivingObjectsData)
+                            .filter(([, details]) => details.is_platform_class)
+                            .sort(([, a], [, b]) => b.count - a.count)
+                            .slice(0, 25)
+                            .map(([name, details]) => [name, details.count.toLocaleString()]);
+                        
+                        if (platformObjects.length > 0) {
+                            pdf.autoTable({ startY: y, head: [['Platform Class (Top 25)', 'Count']], body: platformObjects, headStyles: headStyles, margin: { left: margin, right: margin }, theme: 'grid' });
+                            y = pdf.previousAutoTable.finalY + 10;
+                        }
+                    }
+                    
+                    if (state.latestGcStatsData) {
+                        const gcStats = Object.entries(state.latestGcStatsData)
+                            .map(([key, value]) => [logic.formatKey(key), value.toLocaleString()]);
+                        pdf.autoTable({ startY: y, head: [['Full GC Statistics', 'Value']], body: gcStats, headStyles: headStyles, margin: { left: margin, right: margin }, theme: 'grid' });
+                    }
+                    
+                    // --- 5. Page Numbers ---
+                    addPageNumbers();
+                    
+                    // --- 6. Save ---
+                    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+                    pdf.save(`rails-runtime-report-${timestamp}.pdf`);
+
+                } catch (error) {
+                    console.error("Error generating PDF:", error);
+                    alert("Sorry, there was an error generating the PDF report.");
+                } finally {
+                    downloadBtn.innerHTML = originalIcon;
+                    downloadBtn.disabled = false;
+                }
+            },
+            connectWebSocket() {
+                const wsUrl = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/cable`;
+                state.socket = new WebSocket(wsUrl);
+                state.socket.onopen = () => { this.updateStatus('Connected', 'green'); state.socket.send(JSON.stringify({ command: 'subscribe', identifier: JSON.stringify({ channel: 'HeapPeriscopeUi::RuntimeStatsChannel' }) })); };
+                state.socket.onmessage = (event) => { 
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.type === 'ping' || data.type === 'welcome' || !data.message) return;
+                        const message = data.message;
+                        switch (message.type) {
+                            case 'snapshot': this.handleSnapshot(message.payload); this.addLogEntry(`Received snapshot from PID ${message.process_id}`, 'info'); break;
+                            case 'gc_profiler_report': this.handleGcReport(message.payload); this.addLogEntry(`GC cycle. Pause: ${message.payload.gc_duration_since_last_check_ms.toFixed(2)}ms`, 'gc'); break;
+                        }
+                    } catch (error) { console.error("Failed to parse websocket message:", error); }
+                };
+                state.socket.onclose = () => { this.updateStatus('Disconnected', 'red'); setTimeout(() => this.connectWebSocket(), 5000); };
+                state.socket.onerror = (error) => { console.error('WebSocket Error:', error); this.updateStatus('Error', 'red'); };
+            },
+            handleSnapshot(payload) {
+                const stats = payload.gc_stats;
+                if (!stats) return;
+                document.getElementById('metric-heap-live').textContent = stats.heap_live_slots.toLocaleString();
+                document.getElementById('metric-total-allocated').textContent = stats.total_allocated_objects.toLocaleString();
+                document.getElementById('metric-major-gc').textContent = stats.major_gc_count.toLocaleString();
+                document.getElementById('metric-minor-gc').textContent = stats.minor_gc_count.toLocaleString();
+                this.updateChart(allChartInstances.heapChart, new Date().toLocaleTimeString(), [stats.heap_live_slots, stats.heap_free_slots]);
+                const timeLabel = new Date().toLocaleTimeString();
+                const histories = { objectHistoryData: state.objectHistoryData, gcStatsHistory: state.gcStatsHistory, objectSpaceHistory: state.objectSpaceHistory };
+                for(const key in histories) {
+                    if(Object.keys(histories[key]).length > MAX_DATA_POINTS) {
+                        delete histories[key][Object.keys(histories[key])[0]];
+                    }
+                }
+                state.gcStatsHistory[timeLabel] = payload.gc_stats;
+                state.objectSpaceHistory[timeLabel] = payload.object_space_summary;
+                state.latestGcStatsData = payload.gc_stats;
+                state.latestObjectSummaryData = payload.object_space_summary;
+                this.populateKeyValueTable('gc-stats-table-body', state.latestGcStatsData, state.gcStatsSearchTerm, this.formatKey);
+                this.populateKeyValueTable('object-summary-table-body', state.latestObjectSummaryData, state.objectSummarySearchTerm);
+                if (payload.living_objects_by_class) {
+                    state.objectHistoryData[timeLabel] = payload.living_objects_by_class;
+                    state.latestLivingObjectsData = payload.living_objects_by_class;
+                    this.updateObjectClassTable(state.latestLivingObjectsData);
+                    if (Object.keys(state.latestLivingObjectsData).length > 0) {
+                        // Platform Chart
+                        if (!allChartInstances.platformObjectHistoryChart) this.rebuildObjectHistoryChart(state.latestLivingObjectsData, true);
+                        else this.updateObjectHistoryChart(state.latestLivingObjectsData, true);
+                        
+                        // Application Chart
+                        if (!allChartInstances.appObjectHistoryChart) this.rebuildObjectHistoryChart(state.latestLivingObjectsData, false);
+                        else this.updateObjectHistoryChart(state.latestLivingObjectsData, false);
+                    }
+                }
+            },
+            handleGcReport(payload) {
+                const duration = payload.gc_duration_since_last_check_ms;
+                document.getElementById('metric-last-gc-pause').textContent = duration.toFixed(2);
+                this.updateChart(allChartInstances.gcPauseChart, new Date().toLocaleTimeString(), [duration]);
+            },
+            showHistory(dataKey, formattedName, historyObject) {
+                dom.modalTitle.textContent = `History for: ${formattedName}`;
+                state.currentModalData = {
+                    dataKey: dataKey,
+                    formattedName: formattedName,
+                    labels: Object.keys(historyObject),
+                    dataPoints: Object.values(historyObject).map(snapshot => snapshot ? (snapshot[dataKey]?.count ?? snapshot[dataKey] ?? 0) : 0)
+                };
+                this.renderModalChart();
+                dom.modal.classList.remove('hidden');
+            },
+            renderModalChart() {
+                if (allChartInstances.modalChart) allChartInstances.modalChart.destroy();
+                const { formattedName, labels, dataPoints } = state.currentModalData;
+                let datasetOptions;
+                if (state.modalChartType === 'line') {
+                    datasetOptions = { borderColor: VIBRANT_COLORS.cyan, backgroundColor: 'rgba(56, 189, 248, 0.2)', fill: true, tension: 0.3, pointRadius: 1 };
+                } else {
+                    datasetOptions = { backgroundColor: 'rgba(56, 189, 248, 0.6)', borderColor: 'rgba(56, 189, 248, 1)', borderWidth: 1 };
+                }
+                const chartOptions = this.getCommonChartOptions();
+                chartOptions.scales.x.ticks.autoSkipPadding = 40;
+                this.createChart('modalChart', { type: state.modalChartType, data: { labels, datasets: [{ label: `Value of ${formattedName}`, data: dataPoints, ...datasetOptions }] }, options: chartOptions });
+            },
+            rebuildObjectHistoryChart(data, isPlatform) {
+                const chartId = isPlatform ? 'platformObjectHistoryChart' : 'appObjectHistoryChart';
+                const placeholderId = isPlatform ? 'platform-object-chart-placeholder' : 'app-object-chart-placeholder';
+                const stateKey = isPlatform ? 'trackedPlatformClasses' : 'trackedAppClasses';
+                const topN = isPlatform ? state.platformHistoryClassCount : state.appHistoryClassCount;
+                
+                const placeholder = document.getElementById(placeholderId);
+                const canvas = document.getElementById(chartId);
+
+                if (allChartInstances[chartId]) allChartInstances[chartId].destroy();
+
+                const sortedData = Object.entries(data)
+                    .filter(([, details]) => details.is_platform_class === isPlatform)
+                    .sort(([, a], [, b]) => b.count - a.count);
+                
+                state[stateKey] = sortedData.slice(0, topN).map(([name]) => name);
+
+                if (state[stateKey].length > 0) {
+                    placeholder.style.display = 'none';
+                    canvas.style.display = 'block';
+                    
+                    const datasets = state[stateKey].map((className, index) => ({
+                        label: className, 
+                        data: Object.values(state.objectHistoryData).map(h => h[className]?.count ?? 0),
+                        backgroundColor: CHART_COLOR_PALETTE[index % CHART_COLOR_PALETTE.length], 
+                        barPercentage: 0.9, 
+                        categoryPercentage: 0.8
+                    }));
+                    
+                    const chartOptions = this.getCommonChartOptions();
+                    chartOptions.scales.x.stacked = true;
+                    chartOptions.scales.y.stacked = true;
+                    
+                    this.createChart(chartId, { type: 'bar', data: { labels: Object.keys(state.objectHistoryData), datasets }, options: chartOptions });
+                } else {
+                    placeholder.style.display = 'block';
+                    canvas.style.display = 'none';
+                    delete allChartInstances[chartId];
+                    state[stateKey] = null;
+                }
+            },
+            updateObjectHistoryChart(data, isPlatform) {
+                const chartId = isPlatform ? 'platformObjectHistoryChart' : 'appObjectHistoryChart';
+                const stateKey = isPlatform ? 'trackedPlatformClasses' : 'trackedAppClasses';
+                const chart = allChartInstances[chartId];
+
+                if (!chart || !state[stateKey]?.length) return;
+
+                const newTimeLabel = new Date().toLocaleTimeString();
+                if (chart.data.labels.length === 0 || chart.data.labels[chart.data.labels.length - 1] !== newTimeLabel) {
+                    chart.data.labels.push(newTimeLabel);
+                }
+                
+                chart.data.datasets.forEach(dataset => {
+                    const count = data[dataset.label]?.count ?? 0;
+                    if (chart.data.labels.length > dataset.data.length) dataset.data.push(count);
+                    else dataset.data[dataset.data.length - 1] = count;
+                    if (dataset.data.length > MAX_DATA_POINTS) dataset.data.shift();
+                });
+                if (chart.data.labels.length > MAX_DATA_POINTS) chart.data.labels.shift();
+                chart.update('none');
+            },
+            updateObjectClassTable(objectData) {
+                const nativeBody = document.getElementById('native-object-table-body');
+                const tailoredBody = document.getElementById('tailored-object-table-body');
+                nativeBody.innerHTML = ''; tailoredBody.innerHTML = '';
+                let nativeFound = false, tailoredFound = false;
+                if (objectData) {
+                    Object.entries(objectData).sort(([,a], [,b]) => b.count - a.count).forEach(([name, details]) => {
+                        const rowHtml = `<tr data-class-name="${name}"><td class="py-2 px-3 font-mono text-sky-400">${name}</td><td class="py-2 px-3 font-mono text-right flex items-center justify-end gap-4"><span>${details.count.toLocaleString()}</span><button class="history-btn">History</button></td></tr>`;
+                        const lowerName = name.toLowerCase();
+                        if (details.is_platform_class) {
+                            if (lowerName.includes(state.nativeSearchTerm.toLowerCase())) { nativeBody.innerHTML += rowHtml; nativeFound = true; }
+                        } else {
+                            if (lowerName.includes(state.tailoredSearchTerm.toLowerCase())) { tailoredBody.innerHTML += rowHtml; tailoredFound = true; }
+                        }
+                    });
+                }
+                if (!nativeFound) nativeBody.innerHTML = `<tr><td colspan="2" class="text-center py-4 text-[var(--text-secondary)]">${state.nativeSearchTerm ? 'No matching classes.' : 'No platform objects.'}</td></tr>`;
+                if (!tailoredFound) tailoredBody.innerHTML = `<tr><td colspan="2" class="text-center py-4 text-[var(--text-secondary)]">${state.tailoredSearchTerm ? 'No matching classes.' : 'No application objects.'}</td></tr>`;
+            },
+            populateKeyValueTable(bodyId, dataObject, searchTerm = '', keyFormatter = key => key) {
+                const tableBody = document.getElementById(bodyId);
+                if (!dataObject) { tableBody.innerHTML = `<tr><td colspan="2" class="text-center py-4 text-[var(--text-secondary)]">Waiting for data...</td></tr>`; return; }
+                const lowerSearchTerm = searchTerm.toLowerCase();
+                const filteredData = Object.entries(dataObject).filter(([key]) => keyFormatter(key).toLowerCase().includes(lowerSearchTerm));
+                if (filteredData.length === 0) { tableBody.innerHTML = `<tr><td colspan="2" class="text-center py-4 text-[var(--text-secondary)]">${searchTerm ? 'No matching items found.' : 'No data.'}</td></tr>`; return; }
+                tableBody.innerHTML = filteredData.map(([key, value]) => `<tr data-metric-key="${key}"><td class="py-1.5 px-3 font-mono text-[var(--text-secondary)]">${keyFormatter(key)}</td><td class="py-1.5 px-3 font-mono text-right flex items-center justify-end gap-4"><span class="text-emerald-400">${typeof value === 'number' ? value.toLocaleString() : value}</span><button class="history-btn">History</button></td></tr>`).join('');
+            },
+            formatKey: key => key.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '),
+            updateChart(chart, label, dataArray) {
+                if (!chart) return;
+                chart.data.labels.push(label);
+                dataArray.forEach((value, index) => { chart.data.datasets[index].data.push(value); });
+                if (chart.data.labels.length > MAX_DATA_POINTS) {
+                    chart.data.labels.shift();
+                    chart.data.datasets.forEach(dataset => dataset.data.shift());
+                }
+                chart.update('none');
+            },
+            updateStatus(text, color) {
+                dom.statusText.textContent = text;
+                dom.statusDot.className = 'w-2.5 h-2.5 rounded-full';
+                if (color === 'green') dom.statusDot.classList.add('bg-green-500');
+                else if (color === 'red') dom.statusDot.classList.add('bg-red-500');
+                else dom.statusDot.classList.add('bg-yellow-500', 'animate-pulse');
+            },
+            addLogEntry(message, type) {
+                if (dom.eventLog.querySelector('p.text-center')) dom.eventLog.innerHTML = '';
+                const entry = document.createElement('p');
+                const color = type === 'info' ? 'text-cyan-400' : 'text-red-400';
+                entry.className = `log-entry font-mono text-xs ${color}`;
+                entry.innerHTML = `<span class="text-[var(--text-secondary)] mr-2">${new Date().toLocaleTimeString('en-GB')}</span> ${message}`;
+                dom.eventLog.prepend(entry);
+                while (dom.eventLog.childNodes.length > MAX_LOG_ENTRIES) dom.eventLog.lastChild.remove();
+            },
+        };
+        
+        function init() {
+            logic.initializePrimaryCharts();
+            logic.setupEventListeners();
+            const savedPreference = localStorage.getItem('userThemePreference');
+            state.themeMode = savedPreference || 'auto';
+            applyAndDisplayCurrentTheme();
+            logic.connectWebSocket();
+        }
+
+        init();
+    });
+    </script>
+</body>
+</html>
